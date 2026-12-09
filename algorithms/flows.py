@@ -123,8 +123,118 @@ class ScalingFordFulkersonAlgorithm:
         return "Scaling Ford-Fulkerson"
 
     def solve(self, network: FlowNetwork) -> FlowResult:
-        # TODO: Implement the actual algorithm.
-        raise NotImplementedError
+        n = network.node_count
+        #id of the source node
+        source = network.source
+        #id of the sink node
+        sink = network.sink
+
+        adj: list[list[_ResEdge]] = [[] for _ in range(n)]
+
+        #coming out of source
+        max_capacity = 0
+
+        #Builds the original version of the residual graph
+        for edge in network.edges:
+            edge.flow = 0
+            fwd_idx = len(adj[edge.target])
+            rev_idx = len(adj[edge.source])
+
+            fwd = _ResEdge(
+                to=edge.target,
+                rev=fwd_idx,
+                remaining=edge.capacity,
+                orig_edge=edge,
+            )
+            rev = _ResEdge(
+                to=edge.source,
+                rev=rev_idx,
+                remaining=0,
+                orig_edge=None,
+            )
+
+            adj[edge.source].append(fwd)
+            adj[edge.target].append(rev)
+            
+            #Finds the largest capacity coming out of the source node
+            #Used later to set the scaling parameter
+            if edge.source == source and edge.capacity > max_capacity:
+                max_capacity = edge.capacity
+        
+        #Sets the scaling parameter to its largest possible starting value
+        scaling_param = 1
+        while scaling_param * 2 <= max_capacity:
+            scaling_param *= 2
+
+        total_flow = 0
+
+        while scaling_param >= 1:
+            #indexes are node ids
+            nodes_visited = [False] * n
+            
+            #Stack item: (current_node, parent_node, parent_edge_index, path_bottleneck)
+            stack: list[tuple[int, int, int, int]] = [(source, -1, -1, 10 ** 18)]
+            
+            #indexes are node ids
+            #values are the parent node ids
+            parent_nodes = [-1] * n
+            
+            #indexes are node ids
+            #values are edge ids from parent node to current node
+            parent_edges = [-1] * n
+            
+            bottleneck = 0
+
+            while stack:
+                current_node_id, parent_node_id, parent_edge_index, path_bottleneck = stack.pop()
+
+                if nodes_visited[current_node_id]:
+                    continue
+                else:
+                    nodes_visited[current_node_id] = True
+
+                parent_nodes[current_node_id] = parent_node_id
+                parent_edges[current_node_id] = parent_edge_index
+
+                if current_node_id == sink: 
+                    bottleneck = path_bottleneck
+                    break
+
+                for edge_index, edge in enumerate(adj[current_node_id]):
+                    if not nodes_visited[edge.to] and edge.remaining >= scaling_param:
+                        stack.append((
+                            edge.to, 
+                            current_node_id,
+                            edge_index,  
+                            path_bottleneck if path_bottleneck < edge.remaining else edge.remaining
+                        ))
+
+            if bottleneck == 0:
+                scaling_param //= 2
+            else:
+                total_flow += bottleneck
+
+                current_node_id = sink
+                while current_node_id != source:
+                    parent_node_id = parent_nodes[current_node_id]
+                    parent_edge_index = parent_edges[current_node_id]
+
+                    forward_edge = adj[parent_node_id][parent_edge_index]
+                    forward_edge.remaining -= bottleneck
+
+                    reverse_edge = adj[current_node_id][forward_edge.rev]
+                    reverse_edge.remaining += bottleneck
+
+                    current_node_id = parent_node_id
+
+        for node_id in range(n):
+            for edge in adj[node_id]:
+                if edge.orig_edge is not None:
+                    edge.orig_edge.flow = edge.orig_edge.capacity - edge.remaining    
+            
+
+        return FlowResult(max_flow=total_flow)
+
 
 
 class PreflowPushAlgorithm:

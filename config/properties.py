@@ -1,10 +1,16 @@
+"""Load benchmark graph parameters from a properties file."""
+
 from dataclasses import dataclass
 from pathlib import Path
 
 
 @dataclass
 class BenchmarkProperties:
-    """Configuration settings for network generation and benchmarking."""
+    """Store graph settings and the reserved warmup counter.
+
+    The defaults match the checked-in properties file. The benchmark
+    currently reads `warmup_runs` but performs one timed solve per case.
+    """
 
     random_seed: int = 42
     default_node_count: int = 50
@@ -19,12 +25,18 @@ class BenchmarkProperties:
 
     @classmethod
     def from_properties_file(cls, path: Path) -> "BenchmarkProperties":
-        """Load properties from file."""
+        """Read UTF-8 key-value lines, defaulting missing keys.
+
+        A later duplicate replaces an earlier value. Skip blank lines,
+        full-line comments, and lines without `=`. File and numeric
+        conversion errors propagate to the caller.
+        """
         raw: dict[str, str] = {}
         for line in path.read_text(encoding="utf-8").splitlines():
             stripped = line.strip()
             if not stripped or stripped.startswith("#") or "=" not in stripped:
                 continue
+            # Split once. Only the recognized keys are converted below.
             key, value = stripped.split("=", 1)
             raw[key.strip()] = value.strip()
 

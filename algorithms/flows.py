@@ -278,12 +278,11 @@ class PreflowPushAlgorithm:
         return "Preflow-Push (FIFO implementation)"
 
     def solve(self, network: FlowNetwork) -> FlowResult:
-        """Run FIFO preflow-push and populate the original arc flows.
+        """Return max flow and populate the original arc flows.
 
         Saturate the source arcs, then discharge active vertices until
-        all nonterminal excess is gone. The current implementation
-        returns the signed source excess. On a positive-flow input
-        this is negative, although the arc flows can be feasible.
+        all nonterminal excess is gone. The sink's remaining excess is
+        the net flow delivered to it.
         """
         n = network.node_count
         s = network.source
@@ -379,6 +378,6 @@ class PreflowPushAlgorithm:
                 if re.orig_edge is not None:
                     re.orig_edge.flow = re.orig_edge.capacity - re.remaining
 
-        # Source excess is inflow minus outflow. The reported value
-        # here is the negative of the usual source net outflow.
-        return FlowResult(max_flow=excess[s])
+        # All intermediate vertices now obey conservation. Net inflow
+        # at the sink equals net outflow at the source.
+        return FlowResult(max_flow=excess[t])

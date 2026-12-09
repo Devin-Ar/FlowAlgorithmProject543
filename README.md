@@ -21,9 +21,10 @@ python3 -m unittest discover -v
 printf 'n\n' | python3 main.py
 ```
 
-The three existing tests cover a known-flow mesh, an edgeless digraph with
-isolates, and equal results for the two generator stores. The last command
-answers the interactive export prompt with `n`, so it exits without writing a CSV.
+The tests cover a known-flow mesh with all three solvers, an edgeless digraph
+with isolates, and equal results for the two generator stores. The last
+command answers the interactive export prompt with `n`, so it exits without
+writing a CSV.
 
 | Default graph, in output order | Vertices | Directed arcs | Maximum flow |
 | --- | ---: | ---: | ---: |
@@ -80,9 +81,8 @@ as pass/fail thresholds.
     "observed_return_values": {
       "dfs": 3,
       "scaling": 3,
-      "preflow-push": -3
-    },
-    "known_failure": "preflow-push returns signed source excess"
+      "preflow-push": 3
+    }
   },
   "seeded_mesh": {
     "generate_argv": ["python3", "graph_generator.py", "--type", "mesh", "--size", "2x3", "--seed", "543", "--clean"],
@@ -96,20 +96,17 @@ as pass/fail thresholds.
 }
 ```
 
-## Solver availability and known issue
+## Solver availability
 
 | Algorithm | Class | Status in this checkout |
 | --- | --- | --- |
 | DFS Ford–Fulkerson, Ch. 7.1 | `FordFulkersonAlgorithm` | Implemented and enabled in `main.py`. |
 | Capacity-scaling Ford–Fulkerson, Ch. 7.3 | `ScalingFordFulkersonAlgorithm` | Implemented. Call `solve` directly or select `scaling` in the fixture runner below. |
-| FIFO preflow-push, Ch. 7.4 | `PreflowPushAlgorithm` | Implemented. Its current return value has the wrong sign for positive flows. |
+| FIFO preflow-push, Ch. 7.4 | `PreflowPushAlgorithm` | Implemented. Call `solve` directly or select `preflow-push` in the fixture runner below. |
 
 The default CLI prints one result per graph for DFS. For all three methods,
-call each class with a fresh copy of the same network. On the hand-check below,
-DFS and scaling return **3**. FIFO preflow-push assigns the same edge flows
-`[2, 2, 1]` but returns **−3** because it reports source excess, defined as
-inflow minus outflow. The expected maximum flow is **3**. A check of the
-returned value should report the discrepancy as a failure.
+call each class with a fresh copy of the same network. On the hand-check
+below, all three solvers return **3** and assign edge flows `[2, 2, 1]`.
 
 ## Grade a supplied graph
 
@@ -121,10 +118,18 @@ flows and writes their solved values back to `edge.flow`.
 ### Direct Python example
 
 ```python
-from algorithms.flows import FordFulkersonAlgorithm, ScalingFordFulkersonAlgorithm
+from algorithms.flows import (
+    FordFulkersonAlgorithm,
+    PreflowPushAlgorithm,
+    ScalingFordFulkersonAlgorithm,
+)
 from model.flow_network import Edge, FlowNetwork
 
-for solver_class in (FordFulkersonAlgorithm, ScalingFordFulkersonAlgorithm):
+for solver_class in (
+    FordFulkersonAlgorithm,
+    ScalingFordFulkersonAlgorithm,
+    PreflowPushAlgorithm,
+):
     network = FlowNetwork(
         node_count=3,
         source=0,
@@ -138,9 +143,7 @@ for solver_class in (FordFulkersonAlgorithm, ScalingFordFulkersonAlgorithm):
     print(result.max_flow)
 ```
 
-The example prints `3` twice. To reproduce the preflow-push discrepancy, use
-`PreflowPushAlgorithm` with the same input and compare its reported value
-and final edge flows against the grading contract above.
+The example prints `3` three times, one line per solver.
 
 Use contiguous numeric vertex IDs from `0` through `node_count - 1`, with
 distinct source and sink IDs and nonnegative integer capacities. Put each
@@ -205,10 +208,9 @@ print(solvers[method]().solve(network).max_flow)
 PY
 ```
 
-Expected output for `grid.tsv` is `21` with DFS (the default) or with scaling.
-To select a different method, add `scaling` or `preflow-push` after the sink
-argument and before `<<'PY'`. The preflow-push call currently prints `-21` for
-that mesh. For another graph, change the filename and terminal labels on the
+All three solvers return `21` for `grid.tsv`. The example defaults to DFS.
+Select `scaling` or `preflow-push` by adding the method after the sink argument
+and before `<<'PY'`. For another graph, change the filename and terminal labels on the
 `python3 -` line. For example, use
 `python3 - /path/to/graphGenerationCode/Mesh/smallMesh.txt s t` with the same
 here-document after extracting the Canvas sample archive. Its expected value
@@ -221,6 +223,10 @@ network passed to the solver. Both terminals are declared even for an empty
 file. For manual review, check `0 <= flow <= capacity` on each arc, zero net
 flow at intermediate vertices, and equality between the reported flow and a
 known cut bound when one is available.
+
+Each of the eight Canvas fixtures below produced the published value with
+all three solvers. All 24 runs also passed edge capacity, flow conservation,
+and residual cut checks.
 
 | Canvas sample, relative to the extracted archive | Expected flow |
 | --- | ---: |
@@ -277,8 +283,7 @@ An active vertex pushes only along a positive residual arc to a vertex
 one height lower. If it cannot push, it relabels to one above its lowest
 residual neighbor. Discharge continues until the vertex has no excess.
 At termination, the solver copies the assigned edge flows out of the
-residual graph. The known issue above concerns how it reports the final
-value.
+residual graph and returns the sink's net inflow as the maximum flow.
 
 ## Reproduce the benchmark and CSV
 
@@ -404,7 +409,12 @@ The follow-up prompt was:
 
 > readme looks good. there's new code and merge conflicts. roll-back the PR, redo the readme and comments for the latest changes on master and re-submit pr
 
+The sign-fix prompt was:
+
+> go ahead and fix the preflow-push sign bug in PR #6, rerun all eight Canvas fixtures, and update the README once all three solvers return the expected values.
+
 Verification included reviewing each module, executing the README examples,
-comparing the code's structure with the pre-documentation revision, and
-running the existing test suite. The generator contribution's attribution is
+comparing the original documentation edits against their base revision, and
+rerunning the unit tests and eight published fixtures after the sign fix.
+The generator contribution's attribution is
 recorded in [the generator guide](Graph_Generator_Guide.md#attribution).

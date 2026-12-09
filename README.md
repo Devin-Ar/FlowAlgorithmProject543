@@ -5,8 +5,8 @@
 This repository contains Python implementations of DFS Ford–Fulkerson,
 capacity-scaling Ford–Fulkerson, and FIFO preflow-push for directed,
 integer-capacity networks. It includes three default benchmark generators and
-Sandwich Forge for reproducible edge-list inputs. Start with the smoke test,
-then use the solver API to grade a supplied graph.
+Sandwich Forge for reproducible edge-list inputs. Run `python3 main.py graph.tsv`
+to get the maximum flow from all three solvers.
 
 ## Run the smoke test
 
@@ -21,10 +21,9 @@ python3 -m unittest discover -v
 printf 'n\n' | python3 main.py
 ```
 
-The tests cover a known-flow mesh with all three solvers, an edgeless digraph
-with isolates, and equal results for the two generator stores. The last
-command answers the interactive export prompt with `n`, so it exits without
-writing a CSV.
+The tests cover a known-flow mesh, an edgeless digraph, matching generator
+stores, and file-mode results and errors. The last command runs the configured
+benchmark and answers the interactive CSV prompt with `n`.
 
 | Default graph, in output order | Vertices | Directed arcs | Maximum flow |
 | --- | ---: | ---: | ---: |
@@ -62,6 +61,19 @@ as pass/fail thresholds.
     "max_flow_stdout_regex": "(?m)^  Max Flow +: ([0-9]+)$",
     "expected_max_flows_in_order": [185, 53, 781]
   },
+  "file_cli": {
+    "argv": ["python3", "main.py", "graph.tsv"],
+    "stdin": null,
+    "stdout_format": "headerless TSV",
+    "columns": ["method", "max_flow"],
+    "source_label": "s",
+    "sink_label": "t",
+    "default_methods": ["dfs", "scaling", "preflow-push"],
+    "method_flag": "--method",
+    "method_choices": ["all", "dfs", "scaling", "preflow-push"],
+    "expected_exit_code": 0,
+    "input_error_exit_code": 2
+  },
   "solver_api": {
     "module": "algorithms.flows",
     "method": "solve",
@@ -91,31 +103,45 @@ as pass/fail thresholds.
     "columns": ["tail", "head", "capacity"],
     "source_label": "s",
     "sink_label": "t",
-    "expected_max_flow": 21
+    "expected_max_flow": 21,
+    "expected_file_cli_stdout": "dfs\t21\nscaling\t21\npreflow-push\t21\n"
   }
 }
 ```
 
 ## Solver availability
 
-| Algorithm | Class | Status in this checkout |
+| Algorithm | Class | CLI selection |
 | --- | --- | --- |
-| DFS Ford–Fulkerson, Ch. 7.1 | `FordFulkersonAlgorithm` | Implemented and enabled in `main.py`. |
-| Capacity-scaling Ford–Fulkerson, Ch. 7.3 | `ScalingFordFulkersonAlgorithm` | Implemented. Call `solve` directly or select `scaling` in the fixture runner below. |
-| FIFO preflow-push, Ch. 7.4 | `PreflowPushAlgorithm` | Implemented. Call `solve` directly or select `preflow-push` in the fixture runner below. |
+| DFS Ford–Fulkerson, Ch. 7.1 | `FordFulkersonAlgorithm` | `--method dfs` |
+| Capacity-scaling Ford–Fulkerson, Ch. 7.3 | `ScalingFordFulkersonAlgorithm` | `--method scaling` |
+| FIFO preflow-push, Ch. 7.4 | `PreflowPushAlgorithm` | `--method preflow-push` |
 
-The default CLI prints one result per graph for DFS. For all three methods,
-call each class with a fresh copy of the same network. On the hand-check
-below, all three solvers return **3** and assign edge flows `[2, 2, 1]`.
+With a graph path, `main.py` runs all three methods unless a method is
+selected. Running `main.py` without a graph starts the configured DFS
+benchmark.
 
 ## Grade a supplied graph
 
-`main.py` generates its own benchmark graphs. To pass an exact fixture to the
-solver, construct a `FlowNetwork` or use the edge-list example below. The solver's
-return value is an integer at `result.max_flow`. The call resets original edge
-flows and writes their solved values back to `edge.flow`.
+Use a UTF-8 edge list with one directed edge per line and three fields for
+tail, head, and nonnegative integer capacity. File mode uses terminal
+labels `s` and `t`. The Python API accepts any distinct terminal IDs.
+
+```sh
+python3 main.py graph.tsv
+python3 main.py graph.tsv --method scaling
+```
+
+File mode prints one headerless TSV row per selected solver to stdout. Each
+row contains the method name and its integer maximum flow. `--method all`
+explicitly selects all three. File mode runs without an export prompt.
+Invalid arguments, unreadable files, and malformed edge rows exit with
+code 2 and a diagnostic on stderr.
 
 ### Direct Python example
+
+The solver's return value is at `result.max_flow`. Each solve starts from
+zero flow and writes the final assignments back to `edge.flow`.
 
 ```python
 from algorithms.flows import (
@@ -153,70 +179,30 @@ the vertex count even if some vertices have no incident arcs.
 
 ### Generate and solve an edge-list file
 
-The following POSIX shell example generates a reproducible fixture, reads the
-three-column course format, and prints only the maximum flow. Run the two
-commands from the repository root. Use a fresh path for `grid.tsv`, since Forge
-refuses to replace an existing file.
+Use a fresh path for `grid.tsv`, since Forge refuses to replace an
+existing file.
 
 ```sh
 python3 graph_generator.py --type mesh --size 2x3 --seed 543 --clean --out grid.tsv
-
-python3 - grid.tsv s t <<'PY'
-from pathlib import Path
-import sys
-
-from algorithms.flows import (
-    FordFulkersonAlgorithm,
-    PreflowPushAlgorithm,
-    ScalingFordFulkersonAlgorithm,
-)
-from model.flow_network import Edge, FlowNetwork
-
-filename, source, sink, *options = sys.argv[1:]
-method = options[0] if options else "dfs"
-solvers = {
-    "dfs": FordFulkersonAlgorithm,
-    "scaling": ScalingFordFulkersonAlgorithm,
-    "preflow-push": PreflowPushAlgorithm,
-}
-if len(options) > 1 or method not in solvers:
-    raise SystemExit("choose dfs, scaling, or preflow-push")
-if source == sink:
-    raise SystemExit("source and sink must be distinct")
-
-path = Path(filename)
-ids = {source: 0, sink: 1}
-edges = []
-for line_number, line in enumerate(path.read_text(encoding="utf-8-sig").splitlines(), 1):
-    fields = line.partition("#")[0].split()
-    if not fields:
-        continue
-    try:
-        tail, head, raw_capacity = fields
-        capacity = int(raw_capacity)
-        if capacity < 0:
-            raise ValueError
-    except ValueError:
-        raise SystemExit(f"{path}:{line_number}: expected tail head nonnegative_capacity")
-    tail_id = ids.setdefault(tail, len(ids))
-    head_id = ids.setdefault(head, len(ids))
-    if capacity > 0 and tail_id != head_id:
-        edges.append(Edge(tail_id, head_id, capacity))
-
-network = FlowNetwork(len(ids), ids[source], ids[sink], edges, path.stem)
-print(solvers[method]().solve(network).max_flow)
-PY
+python3 main.py grid.tsv
 ```
 
-All three solvers return `21` for `grid.tsv`. The example defaults to DFS.
-Select `scaling` or `preflow-push` by adding the method after the sink argument
-and before `<<'PY'`. For another graph, change the filename and terminal labels on the
-`python3 -` line. For example, use
-`python3 - /path/to/graphGenerationCode/Mesh/smallMesh.txt s t` with the same
-here-document after extracting the Canvas sample archive. Its expected value
-is `6`.
+Expected output
 
-The example accepts blank lines, comments starting with `#`, or whitespace
+```text
+dfs	21
+scaling	21
+preflow-push	21
+```
+
+After extracting the Canvas sample archive, pass its graph path to the
+same CLI. For example, the small mesh reports `6` for every method.
+
+```sh
+python3 main.py /path/to/graphGenerationCode/Mesh/smallMesh.txt
+```
+
+File mode accepts blank lines, comments starting with `#`, or whitespace
 between the three fields. Zero-capacity rows retain vertex IDs. Self-loops
 contribute neither net flow nor cut capacity and are omitted from the
 network passed to the solver. Both terminals are declared even for an empty
@@ -225,8 +211,9 @@ flow at intermediate vertices, and equality between the reported flow and a
 known cut bound when one is available.
 
 Each of the eight Canvas fixtures below produced the published value with
-all three solvers. All 24 runs also passed edge capacity, flow conservation,
-and residual cut checks.
+all three solvers in the default CLI run and in individual `--method` runs.
+Direct checks also verified edge capacity, flow conservation, and residual
+cuts for all three solvers on each fixture.
 
 | Canvas sample, relative to the extracted archive | Expected flow |
 | --- | ---: |
@@ -356,7 +343,7 @@ complete vertex layout without needing TSV round-tripping.
 
 | Module | Routines and purpose |
 | --- | --- |
-| [`main.py`](main.py) | `main` loads settings, registers solvers and generators, and runs the benchmark. `print_metrics` formats one sample for stdout. |
+| [`main.py`](main.py) | `main` dispatches to file mode or the benchmark. `read_network` parses the edge list. `run_benchmark` loads settings, registers solvers and generators, and runs the benchmark. `print_metrics` formats one benchmark sample for stdout. |
 | [`algorithms/flows.py`](algorithms/flows.py) | `FlowAlgorithm.algorithm_name` exposes the display name, and `FlowAlgorithm.solve` defines the input and return contract. `_ResEdge` holds a residual entry and reverse index. `FordFulkersonAlgorithm.solve` performs stack-based augmentations. `ScalingFordFulkersonAlgorithm.solve` restricts augmenting searches to the active capacity threshold. `PreflowPushAlgorithm.solve` discharges excess via a FIFO queue, and its nested `enqueue` schedules eligible vertices once. Each solver writes back edge flows and supplies its own `algorithm_name`. |
 | [`model/flow_network.py`](model/flow_network.py) | `Edge` stores endpoints, capacity, and assigned flow. `FlowNetwork` describes a network and its terminals. `FlowResult` holds the maximum flow. |
 | [`model/benchmark_metrics.py`](model/benchmark_metrics.py) | `BenchmarkMetrics` records graph, solver, result, and timing fields. `algorithm_time_ms` converts the inner timer to milliseconds. |
@@ -366,6 +353,7 @@ complete vertex layout without needing TSV round-tripping.
 | [`service/benchmark_service.py`](service/benchmark_service.py) | `BenchmarkService.__init__` retains settings. `build_networks` seeds and invokes generators. `run_single` measures a solve and returns the metrics. |
 | [`service/csv_exporter.py`](service/csv_exporter.py) | `default_downloads_dir` supplies the default destination. `export` writes and returns the CSV. `CsvMetricsExporter` is a placeholder instantiated by the CLI. |
 | [`test_forge.py`](test_forge.py) | `ForgeIntegrationTests.test_seeded_mesh` checks the known flow, `test_empty_digraph_preserves_isolates` checks zero flow, and `test_random_terminals_and_matched_stores` checks reproducibility across stores. |
+| [`test_main.py`](test_main.py) | `FileCliTests.run_solver` invokes the CLI on temporary input. `test_all_methods_by_default` checks ordered TSV output, `test_requested_method` checks single-solver selection, and `test_invalid_capacity_reports_line` checks diagnostics and exit status. |
 
 | [`graph_generator.py`](graph_generator.py) component | Routines and purpose |
 | --- | --- |
@@ -413,8 +401,12 @@ The sign-fix prompt was:
 
 > go ahead and fix the preflow-push sign bug in PR #6, rerun all eight Canvas fixtures, and update the README once all three solvers return the expected values.
 
+The file CLI prompt was:
+
+> Go ahead and update PR #6 so python3 main.py graph.tsv runs all three solvers by default, with an optional --method flag. Update the README and rerun all eight Canvas fixtures through the new CLI.
+
 Verification included reviewing each module, executing the README examples,
 comparing the original documentation edits against their base revision, and
-rerunning the unit tests and eight published fixtures after the sign fix.
+rerunning the unit tests and eight published fixtures through the file CLI.
 The generator contribution's attribution is
 recorded in [the generator guide](Graph_Generator_Guide.md#attribution).

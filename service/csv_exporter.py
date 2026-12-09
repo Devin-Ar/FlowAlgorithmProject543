@@ -1,16 +1,24 @@
+"""Export recorded benchmark rows as a timestamped UTF-8 CSV file."""
+
 import csv
 from datetime import datetime
 from pathlib import Path
 
 from model.benchmark_metrics import BenchmarkMetrics
 
+
 def default_downloads_dir() -> Path:
-    """Return user Downloads directory."""
+    """Return the default output path under the current user's home."""
     return Path.home() / "Downloads"
 
 
 def export(metrics_list: list[BenchmarkMetrics], output_dir: Path | None = None) -> Path:
-    """Write benchmark metrics to a timestamped CSV file."""
+    """Write an ordered CSV and return its path.
+
+    Create the destination directory if needed. The filename's timestamp
+    is local time with one-second precision. An identical destination
+    path in the same second is opened in write mode again.
+    """
     target_dir = output_dir if output_dir is not None else default_downloads_dir()
     target_dir.mkdir(parents=True, exist_ok=True)
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -27,6 +35,8 @@ def export(metrics_list: list[BenchmarkMetrics], output_dir: Path | None = None)
         "total_run_time_ms",
     ]
 
+    # Let csv.DictWriter handle line endings and quote labels containing
+    # a comma, such as the name of the random-graph model.
     with out_path.open("w", newline="", encoding="utf-8") as f:
         writer = csv.DictWriter(f, fieldnames=fieldnames)
         writer.writeheader()
@@ -46,6 +56,6 @@ def export(metrics_list: list[BenchmarkMetrics], output_dir: Path | None = None)
 
 
 class CsvMetricsExporter:
-    """Placeholder exporter class. PyCharm told me to, no questions asked."""
+    """Retain the existing exporter placeholder used by the CLI."""
 
     pass

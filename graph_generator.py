@@ -490,6 +490,8 @@ def pick_topology(settings, layout):
             eligible += len(pool)
             reserved = target_by_tail.get(u)
             if reserved is not None:
+                # Reserve a degree slot for the route and remove the
+                # reserved destination from the remaining sample pool.
                 pool.remove(reserved)
                 edges.append((u, reserved))
             count = settings.degree - (reserved is not None)
@@ -508,6 +510,8 @@ def pick_topology(settings, layout):
                 raise ValueError(f"the graph exceeded {MAX_ARCS:,} arcs; reduce size or density")
     density_edges = len(edges)
     if settings.family == "bipartite":
+        # Add terminal arcs after counting density. Only left-to-right
+        # pairs participate in the reported Bernoulli density.
         left, _ = layout.shape
         edges.extend((s, u) for u in range(1, left + 1))
         edges.extend((v, t) for v in range(left + 1, t))
@@ -528,7 +532,8 @@ def assign_capacity(settings, u, v, layout):
     lo, hi = settings.min_cap, settings.max_cap
     if lo == hi or settings.weights == 1.0:
         return hi
-    # Independent of topology trials, storage backend, and output order.
+    # Derive the capacity from the ordered endpoints without consuming
+    # the topology stream. Common arcs keep their weights across sweeps.
     edge_key = f"{settings.seed}:{u}:{v}".encode("ascii")
     bits = int.from_bytes(hashlib.blake2b(edge_key, digest_size=8, person=b"forge-capacity").digest(), "big")
     quantile = (bits >> 11) / 2**53
@@ -549,6 +554,8 @@ def sketch_graph(settings, layout):
     arcs, eligible, trial_edges, planted = pick_topology(settings, layout)
     if len(arcs) > MAX_ARCS:
         raise ValueError(f"the graph exceeded {MAX_ARCS:,} arcs; reduce size or density")
+    # Both stores emit canonical numeric order. Shuffle only after
+    # enumeration so the store choice cannot change the TSV.
     graph = (AdjacencyList if settings.store == "list" else AdjacencyMatrix)(layout.count)
     for u, v in arcs:
         graph.add(u, v, assign_capacity(settings, u, v, layout))
@@ -568,6 +575,7 @@ def analyze(edges, layout):
     if the graph has no edges.
     """
     n, s, t = layout.count, layout.source, layout.sink
+    # Count the terminals even if a zero-edge graph emits no TSV rows.
     connected = {s, t}
     adj = [[] for _ in range(n)]
     source_total = sink_total = 0
@@ -578,6 +586,8 @@ def analyze(edges, layout):
             source_total += capacity
         if v == t:
             sink_total += capacity
+    # Reachability identifies whether a positive-capacity route exists.
+    # Compute its maximum flow with a separate solve.
     seen = {s}
     queue = deque([s])
     while queue:

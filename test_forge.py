@@ -3,7 +3,11 @@
 import io
 import unittest
 
-from algorithms.flows import FordFulkersonAlgorithm
+from algorithms.flows import (
+    FordFulkersonAlgorithm,
+    PreflowPushAlgorithm,
+    ScalingFordFulkersonAlgorithm,
+)
 from graph_generator import cli, resolve, write_tsv
 from graphs.forge import build_network
 
@@ -12,7 +16,7 @@ class ForgeIntegrationTests(unittest.TestCase):
     """Verify that the adapter preserves graph semantics across generator options."""
 
     def test_seeded_mesh(self):
-        """The documented 2-by-3 graph returns the known flow of 21."""
+        """Verify the known flow of 21 for every solver on the mesh."""
         settings, layout = resolve(cli().parse_args([
             "--type", "mesh", "--size", "2x3", "--seed", "543",
         ]))
@@ -22,7 +26,14 @@ class ForgeIntegrationTests(unittest.TestCase):
         triples = [(edge.source, edge.target, edge.capacity) for edge in network.edges]
         write_tsv(rows, labels, triples, ())
         self.assertEqual(len(rows.getvalue().splitlines()), len(network.edges))
-        self.assertEqual(FordFulkersonAlgorithm().solve(network).max_flow, 21)
+        for solver in (
+            FordFulkersonAlgorithm(),
+            ScalingFordFulkersonAlgorithm(),
+            PreflowPushAlgorithm(),
+        ):
+            with self.subTest(algorithm=solver.algorithm_name):
+                result = solver.solve(build_network(settings, layout))
+                self.assertEqual(result.max_flow, 21)
 
     def test_empty_digraph_preserves_isolates(self):
         """An edgeless input retains every vertex and has zero maximum flow."""

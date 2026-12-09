@@ -1,9 +1,15 @@
+"""Represent the result and elapsed times for a single benchmark run."""
+
 from dataclasses import dataclass
 
 
 @dataclass
 class BenchmarkMetrics:
-    """Recorded timing and flow measurements for one run."""
+    """Record a graph's size, flow value, and two wall-clock durations.
+
+    Solver time is stored as integer nanoseconds. The total measures the
+    enclosing timed interval in milliseconds.
+    """
 
     algorithm_name: str
     graph_type: str

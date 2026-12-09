@@ -1,3 +1,5 @@
+"""Create reproducible networks and measure solver calls."""
+
 import random
 import time
 
@@ -9,24 +11,33 @@ from model.flow_network import FlowNetwork
 
 
 class BenchmarkService:
-    """Coordinates test network creation and algorithm timing."""
+    """Build graph inputs and time one solve at a time."""
 
     def __init__(self, properties: BenchmarkProperties) -> None:
-        """Store benchmark configuration."""
+        """Retain settings and the base seed for subsequent runs."""
         self.properties = properties
 
     def build_networks(self, generators: list[GraphGenerator]) -> list[FlowNetwork]:
-        """Generate networks for each generator."""
+        """Return one network per generator in registration order."""
         networks: list[FlowNetwork] = []
         for idx, gen in enumerate(generators):
+            # A generator receives an independent stream. Its position
+            # sets its seed. Preserve the order when reproducing a run.
             rng = random.Random(self.properties.random_seed + idx)
             networks.append(gen.generate(self.properties, rng))
         return networks
 
     def run_single(self, algorithm: FlowAlgorithm, network: FlowNetwork) -> BenchmarkMetrics:
-        """Time and run one algorithm on a network."""
+        """Return the result and timing metrics from a single solve.
+
+        The solver timer includes any residual setup inside `solve`.
+        Graph generation, console printing, and CSV writing are outside
+        both measurements. The algorithm may mutate edge flows.
+        """
         run_start = time.perf_counter()
 
+        # Use nanoseconds for the inner interval and wall-clock
+        # milliseconds for the enclosing interval.
         algo_start_ns = time.perf_counter_ns()
         result = algorithm.solve(network)
         algo_time_ns = time.perf_counter_ns() - algo_start_ns

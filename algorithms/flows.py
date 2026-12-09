@@ -1,3 +1,5 @@
+"""Define the solver interface and residual-network algorithms."""
+
 from dataclasses import dataclass
 from typing import Protocol
 from collections import deque
@@ -6,19 +8,27 @@ from model.flow_network import Edge, FlowNetwork, FlowResult
 
 
 class FlowAlgorithm(Protocol):
+    """Describe the name and solve method required by the benchmark."""
+
     @property
     def algorithm_name(self) -> str:
-        """Return display name."""
+        """Return the algorithm's label for console and CSV output."""
         ...
 
     def solve(self, network: FlowNetwork) -> FlowResult:
-        """Compute maximum flow."""
+        """Return max flow for a network with distinct terminals."""
         ...
 
 
 @dataclass
 class _ResEdge:
-    """Internal residual graph edge entry."""
+    """Represent one arc in a pair of residual adjacency entries.
+
+    `rev` indexes the paired entry in the destination's row. Only the
+    forward entry holds a reference to the original edge, so assigning
+    the final flow never writes to a synthetic reverse arc.
+    """
+
     to: int
     rev: int
     remaining: int
@@ -26,22 +36,29 @@ class _ResEdge:
 
 
 class FordFulkersonAlgorithm:
-    """Baseline Ford-Fulkerson maximum-flow solver using iterative DFS augmenting paths. The Chapter 7.1 one."""
+    """Implement Chapter 7.1 Ford-Fulkerson with iterative DFS."""
 
     @property
     def algorithm_name(self) -> str:
-        """Return algorithm label."""
+        """Return the label used for the DFS baseline."""
         return "Ford-Fulkerson (Ch 7.1)"
 
     def solve(self, network: FlowNetwork) -> FlowResult:
-        """Repeatedly finds residual paths from source to sink using DFS and pushes bottleneck flow, canceling flow
-        along reverse residual edges when needed until no augmenting path remains."""
+        """Return max flow and populate the original edge flows.
+
+        The network must have distinct terminals and nonnegative integer
+        capacities. Each solve starts from zero flow. Search positive
+        residual arcs depth first and augment until the sink becomes
+        unreachable. Reverse arcs let later paths cancel earlier flows.
+        """
         n = network.node_count
         source = network.source
         sink = network.sink
 
         adj: list[list[_ResEdge]] = [[] for _ in range(n)]
 
+        # Give each edge its own reverse arc. Keep separate pairs for
+        # parallel edges and for edges in opposite directions.
         for edge in network.edges:
             edge.flow = 0
             fwd_idx = len(adj[edge.target])
@@ -66,8 +83,11 @@ class FordFulkersonAlgorithm:
         total_flow = 0
 
         while True:
+            # Visited vertices and parent links apply to one search.
+            # A later augmentation can make new paths reachable.
             visited = [False] * n
-            # Stack item: (current_node, parent_node, parent_edge_index, path_bottleneck)
+            # Keep the vertex, its incoming residual arc, and the
+            # smallest capacity found along the path so far.
             stack: list[tuple[int, int, int, int]] = [(source, -1, -1, 10 ** 18)]
             parent_node = [-1] * n
             parent_edge_idx = [-1] * n
@@ -88,15 +108,21 @@ class FordFulkersonAlgorithm:
 
                 for idx, re in enumerate(adj[u]):
                     if not visited[re.to] and re.remaining > 0:
+                        # Mark on discovery. Each vertex gets one
+                        # parent and enters the stack at most once.
                         visited[re.to] = True
                         next_bottleneck = bottleneck if bottleneck < re.remaining else re.remaining
                         stack.append((re.to, u, idx, next_bottleneck))
 
+            # When the sink is unreachable, the reachable vertices
+            # define a cut with capacity equal to the current flow.
             if not found_sink:
                 break
 
             total_flow += path_flow
 
+            # Backtrack by arc index. Sending flow uses forward
+            # capacity and makes the same amount available in reverse.
             curr = sink
             while curr != source:
                 p = parent_node[curr]
@@ -109,6 +135,7 @@ class FordFulkersonAlgorithm:
 
                 curr = p
 
+        # Recover original edge flow from the forward residual capacity.
         for u in range(n):
             for re in adj[u]:
                 if re.orig_edge is not None:
@@ -118,23 +145,32 @@ class FordFulkersonAlgorithm:
 
 
 class ScalingFordFulkersonAlgorithm:
+    """Run DFS augmentations in descending power-of-two phases."""
+
     @property
     def algorithm_name(self) -> str:
+        """Return the label for capacity-scaling Ford-Fulkerson."""
         return "Scaling Ford-Fulkerson"
 
     def solve(self, network: FlowNetwork) -> FlowResult:
+        """Return max flow and populate each original arc's flow.
+
+        Begin at the highest power of two bounded by an arc capacity
+        out of the source, with a minimum threshold of one. Search only
+        arcs with at least that much residual capacity. Halve the
+        threshold when a search fails and finish after the unit phase.
+        """
         n = network.node_count
-        #id of the source node
         source = network.source
-        #id of the sink node
         sink = network.sink
 
         adj: list[list[_ResEdge]] = [[] for _ in range(n)]
 
-        #coming out of source
+        # Track the outgoing capacity ceiling while pairing arcs.
         max_capacity = 0
 
-        #Builds the original version of the residual graph
+        # Start each solve from zero flow. The paired reverse arcs
+        # will let later augmentations cancel earlier assignments.
         for edge in network.edges:
             edge.flow = 0
             fwd_idx = len(adj[edge.target])
@@ -155,13 +191,12 @@ class ScalingFordFulkersonAlgorithm:
 
             adj[edge.source].append(fwd)
             adj[edge.target].append(rev)
-            
-            #Finds the largest capacity coming out of the source node
-            #Used later to set the scaling parameter
+
             if edge.source == source and edge.capacity > max_capacity:
                 max_capacity = edge.capacity
-        
-        #Sets the scaling parameter to its largest possible starting value
+
+        # A path starts on a source arc, so its initial bottleneck
+        # cannot exceed the maximum capacity out of the source.
         scaling_param = 1
         while scaling_param * 2 <= max_capacity:
             scaling_param *= 2
@@ -169,25 +204,19 @@ class ScalingFordFulkersonAlgorithm:
         total_flow = 0
 
         while scaling_param >= 1:
-            #indexes are node ids
+            # Parent arrays use vertex IDs as keys. Store each incoming
+            # arc's index within its parent's adjacency row.
             nodes_visited = [False] * n
-            
-            #Stack item: (current_node, parent_node, parent_edge_index, path_bottleneck)
             stack: list[tuple[int, int, int, int]] = [(source, -1, -1, 10 ** 18)]
-            
-            #indexes are node ids
-            #values are the parent node ids
             parent_nodes = [-1] * n
-            
-            #indexes are node ids
-            #values are edge ids from parent node to current node
             parent_edges = [-1] * n
-            
             bottleneck = 0
 
             while stack:
                 current_node_id, parent_node_id, parent_edge_index, path_bottleneck = stack.pop()
 
+                # Finalize the parent on the first pop. Later entries
+                # for that vertex represent alternative paths.
                 if nodes_visited[current_node_id]:
                     continue
                 else:
@@ -196,19 +225,21 @@ class ScalingFordFulkersonAlgorithm:
                 parent_nodes[current_node_id] = parent_node_id
                 parent_edges[current_node_id] = parent_edge_index
 
-                if current_node_id == sink: 
+                if current_node_id == sink:
                     bottleneck = path_bottleneck
                     break
 
                 for edge_index, edge in enumerate(adj[current_node_id]):
                     if not nodes_visited[edge.to] and edge.remaining >= scaling_param:
                         stack.append((
-                            edge.to, 
+                            edge.to,
                             current_node_id,
-                            edge_index,  
+                            edge_index,
                             path_bottleneck if path_bottleneck < edge.remaining else edge.remaining
                         ))
 
+            # Keep the phase threshold after a successful search.
+            # Send the full bottleneck and try the same threshold again.
             if bottleneck == 0:
                 scaling_param //= 2
             else:
@@ -227,23 +258,34 @@ class ScalingFordFulkersonAlgorithm:
 
                     current_node_id = parent_node_id
 
+        # Write flow back through the forward entry for each input arc.
         for node_id in range(n):
             for edge in adj[node_id]:
                 if edge.orig_edge is not None:
-                    edge.orig_edge.flow = edge.orig_edge.capacity - edge.remaining    
-            
+                    edge.orig_edge.flow = (
+                        edge.orig_edge.capacity - edge.remaining
+                    )
 
         return FlowResult(max_flow=total_flow)
 
 
-
 class PreflowPushAlgorithm:
+    """Discharge active vertices in FIFO order with push and relabel."""
+
     @property
     def algorithm_name(self) -> str:
+        """Return the label for FIFO preflow-push."""
         return "Preflow-Push (FIFO implementation)"
 
     def solve(self, network: FlowNetwork) -> FlowResult:
-        n = network.node_count # count of nodes
+        """Run FIFO preflow-push and populate the original arc flows.
+
+        Saturate the source arcs, then discharge active vertices until
+        all nonterminal excess is gone. The current implementation
+        returns the signed source excess. On a positive-flow input
+        this is negative, although the arc flows can be feasible.
+        """
+        n = network.node_count
         s = network.source
         t = network.sink
         E = network.edges
@@ -253,11 +295,12 @@ class PreflowPushAlgorithm:
                 e.flow=0
             return FlowResult(max_flow=0)
 
-        # creates empty adjacency list for all nodes
+        # Reserve a residual row for every vertex, including isolates.
         adj = []
         for i in range(n):
             adj.append([])
 
+        # Keep input arcs distinct even when their endpoints match.
         for e in E:
             e.flow=0
             fwd_idx = len(adj[e.target])
@@ -275,13 +318,18 @@ class PreflowPushAlgorithm:
 
         queue: deque[int] = deque()
 
+        # Set the source above initially unlabelled vertices. An
+        # active vertex can later relabel high enough to return excess.
         height[s] = n
 
         def enqueue(v: int) -> None:
+            """Schedule a nonterminal with excess at most once."""
             if v != s and v != t and not in_queue_flag[v] and excess[v] > 0:
                 in_queue_flag[v] = True
                 queue.append(v)
 
+        # Initialize the preflow by saturating the source's outgoing
+        # residual arcs. This debits the source's excess.
         for fwd in adj[s]:
             cap = fwd.remaining
             if cap > 0:
@@ -296,11 +344,14 @@ class PreflowPushAlgorithm:
             u = queue.popleft()
             in_queue_flag[u] = False
 
-            # Push u until its excess is used completely or it is relabeled.
+            # Keep discharging u through both pushes and relabels
+            # until its excess reaches zero.
             while excess[u] > 0:
                 pushed = False
                 for re in adj[u]:
                     v = re.to
+                    # A residual arc is admissible when it descends
+                    # exactly one level.
                     if re.remaining>0 and height[u]==height[v]+1:
                         delta = excess[u] if excess[u] < re.remaining else re.remaining
                         rev = adj[v][re.rev]
@@ -314,6 +365,8 @@ class PreflowPushAlgorithm:
                         if excess[u]==0:
                             break
 
+                # Once blocked, raise u just above its lowest
+                # residual neighbor to make a push possible.
                 if not pushed:
                     min_neighbor_height = 10 ** 18
                     for re in adj[u]:
@@ -326,4 +379,6 @@ class PreflowPushAlgorithm:
                 if re.orig_edge is not None:
                     re.orig_edge.flow = re.orig_edge.capacity - re.remaining
 
+        # Source excess is inflow minus outflow. The reported value
+        # here is the negative of the usual source net outflow.
         return FlowResult(max_flow=excess[s])

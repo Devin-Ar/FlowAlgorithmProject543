@@ -1,9 +1,15 @@
+"""Define the shared graph input and flow result records."""
+
 from dataclasses import dataclass, field
 
 
 @dataclass
 class Edge:
-    """Directed edge with capacity and current flow."""
+    """Store an original directed arc and its mutable assigned flow.
+
+    The endpoints are numeric vertex IDs. Capacity is a nonnegative
+    integer. Solvers can write `flow` while keeping the input capacity.
+    """
 
     source: int
     target: int
@@ -13,7 +19,12 @@ class Edge:
 
 @dataclass
 class FlowNetwork:
-    """Directed flow graph with designated source and sink."""
+    """Describe a directed network with distinct source and sink IDs.
+
+    Valid vertex IDs are in `range(node_count)`. The count includes
+    isolates, and the order of `edges` affects DFS path selection.
+    `graph_type` is a result label used by the benchmark.
+    """
 
     node_count: int
     source: int
@@ -24,6 +35,6 @@ class FlowNetwork:
 
 @dataclass
 class FlowResult:
-    """Output summary from a flow algorithm."""
+    """Store the integer maximum flow returned by a solver."""
 
     max_flow: int

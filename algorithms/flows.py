@@ -80,6 +80,11 @@ class FordFulkersonAlgorithm:
             adj[edge.source].append(fwd)
             adj[edge.target].append(rev)
 
+        # Augmenting paths never enter the source, so its outgoing
+        # residual capacities cannot exceed their initial maximum.
+        max_source_capacity = max(
+            (arc.remaining for arc in adj[source]), default=0
+        )
         total_flow = 0
 
         while True:
@@ -88,7 +93,9 @@ class FordFulkersonAlgorithm:
             visited = [False] * n
             # Keep the vertex, its incoming residual arc, and the
             # smallest capacity found along the path so far.
-            stack: list[tuple[int, int, int, int]] = [(source, -1, -1, 10 ** 18)]
+            stack: list[tuple[int, int, int, int]] = [
+                (source, -1, -1, max_source_capacity)
+            ]
             parent_node = [-1] * n
             parent_edge_idx = [-1] * n
             visited[source] = True
@@ -207,7 +214,9 @@ class ScalingFordFulkersonAlgorithm:
             # Parent arrays use vertex IDs as keys. Store each incoming
             # arc's index within its parent's adjacency row.
             nodes_visited = [False] * n
-            stack: list[tuple[int, int, int, int]] = [(source, -1, -1, 10 ** 18)]
+            stack: list[tuple[int, int, int, int]] = [
+                (source, -1, -1, max_capacity)
+            ]
             parent_nodes = [-1] * n
             parent_edges = [-1] * n
             bottleneck = 0

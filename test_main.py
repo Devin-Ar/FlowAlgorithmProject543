@@ -53,6 +53,18 @@ class FileCliTests(unittest.TestCase):
                 self.assertEqual(result.stderr, "")
                 self.assertEqual(result.stdout, f"{method}\t3\n")
 
+    def test_large_augmenting_path_capacity(self):
+        """Send the exact bottleneck on a path with large capacities."""
+        capacity = 10**30 + 123
+        graph = f"s\ta\t{capacity + 1}\na\tt\t{capacity}\n"
+
+        for method in ("dfs", "scaling"):
+            with self.subTest(method=method):
+                result = self.run_solver(graph, "--method", method)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stderr, "")
+                self.assertEqual(result.stdout, f"{method}\t{capacity}\n")
+
     def test_invalid_capacity_reports_line(self):
         """Report a malformed edge on stderr and emit no partial result."""
         result = self.run_solver("s\ta\t2\na\tt\t-1\n")

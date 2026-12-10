@@ -1,5 +1,6 @@
-"""Generate the three in-memory graph families used by the benchmark."""
+"""Generate the three in-memory graph families used by the benchmark or load premade ones."""
 
+from pathlib import Path
 import random
 from typing import Protocol
 
@@ -25,6 +26,91 @@ def _rand_capacity(props: BenchmarkProperties, rng: random.Random) -> int:
     low = min(props.capacity_min, props.capacity_max)
     high = max(props.capacity_min, props.capacity_max)
     return rng.randint(low, high)
+
+
+def load_edge_list(path: Path) -> FlowNetwork:
+    """Parse an edge list with 's' and 't' terminals into a FlowNetwork."""
+    ids: dict[str, int] = {"s": 0, "t": 1}
+    edges: list[Edge] = []
+
+    with path.open(encoding="utf-8-sig") as stream:
+        for line_number, line in enumerate(stream, 1):
+            fields = line.partition("#")[0].split()
+            if not fields:
+                continue
+            try:
+                tail, head, raw_capacity = fields
+                capacity = int(raw_capacity)
+                if capacity < 0:
+                    raise ValueError
+            except ValueError as error:
+                raise ValueError(
+                    f"{path}:{line_number}: expected tail head nonnegative_capacity"
+                ) from error
+
+            tail_id = ids.setdefault(tail, len(ids))
+            head_id = ids.setdefault(head, len(ids))
+            if capacity > 0 and tail_id != head_id:
+                edges.append(Edge(source=tail_id, target=head_id, capacity=capacity))
+
+    return FlowNetwork(
+        node_count=len(ids),
+        source=ids["s"],
+        sink=ids["t"],
+        edges=edges,
+        graph_type=f"Premade ({path.stem})",
+    )
+
+
+def clone_network(network: FlowNetwork) -> FlowNetwork:
+    """Return a fresh FlowNetwork copy with zeroed flow values."""
+    return FlowNetwork(
+        node_count=network.node_count,
+        source=network.source,
+        sink=network.sink,
+        edges=[
+            Edge(source=e.source, target=e.target, capacity=e.capacity, flow=0)
+            for e in network.edges
+        ],
+        graph_type=network.graph_type,
+    )
+
+
+class PremadeGraphGenerator:
+    """Yield premade FlowNetwork instances without mutating flow state."""
+
+    def __init__(self, networks: list[FlowNetwork], label: str = "Premade") -> None:
+        if not networks:
+            raise ValueError("PremadeGraphGenerator requires at least one FlowNetwork")
+        self._networks = networks
+        self._label = label
+        self._index = 0
+
+    @property
+    def graph_type_name(self) -> str:
+        """Return graph type label."""
+        return self._label
+
+    @classmethod
+    def from_paths(cls, paths: list[Path], label: str = "Premade") -> "PremadeGraphGenerator":
+        """Load premade graphs from explicit edge-list file paths."""
+        return cls([load_edge_list(p) for p in paths], label=label)
+
+    @classmethod
+    def from_directory(
+        cls, directory: Path, patterns: tuple[str, ...] = ("*.tsv", "*.txt")
+    ) -> "PremadeGraphGenerator":
+        """Load premade graphs matching patterns from a directory."""
+        files: list[Path] = []
+        for pattern in patterns:
+            files.extend(sorted(directory.glob(pattern)))
+        return cls.from_paths(files, label=f"Premade ({directory.name})")
+
+    def generate(self, props: BenchmarkProperties, rng: random.Random) -> FlowNetwork:
+        """Return the next premade network with fresh zeroed edges."""
+        network = self._networks[self._index % len(self._networks)]
+        self._index += 1
+        return clone_network(network)
 
 
 class RandomGraphGenerator:

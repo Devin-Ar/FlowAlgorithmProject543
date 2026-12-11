@@ -284,100 +284,79 @@ class PreflowPushAlgorithm:
         all nonterminal excess is gone. The sink's remaining excess is
         the net flow delivered to it.
         """
+            def solve(self, network: FlowNetwork) -> FlowResult:
         n = network.node_count
-        s = network.source
-        t = network.sink
+        s = network.source # source
+        t = network.sink # sink
         E = network.edges
 
-        if n==0 or s==t:
+        if n == 0 or s == t:
             for e in E:
-                e.flow=0
+                e.flow = 0
             return FlowResult(max_flow=0)
 
-        # Reserve a residual row for every vertex, including isolates.
-        adj = []
-        for i in range(n):
-            adj.append([])
-
-        # Keep input arcs distinct even when their endpoints match.
+        # Builds a residual graph
+        adj = [[] for _ in range(n)]
         for e in E:
-            e.flow=0
+            e.flow = 0
+            if e.source == e.target:
+                continue
             fwd_idx = len(adj[e.target])
             rev_idx = len(adj[e.source])
+            adj[e.source].append(_ResEdge(to=e.target, rev=fwd_idx, remaining=e.capacity, orig_edge=e))
+            adj[e.target].append(_ResEdge(to=e.source, rev=rev_idx, remaining=0, orig_edge=None))
 
-            fwd = _ResEdge(to=e.target, rev=fwd_idx, remaining=e.capacity, orig_edge=e)
-            rev = _ResEdge(to=e.source, rev=rev_idx, remaining=0, orig_edge=None)
-
-            adj[e.source].append(fwd)
-            adj[e.target].append(rev)
-
-        height = [0]*n
-        excess = [0]*n
-        in_queue_flag = [False]*n
-
-        queue: deque[int] = deque()
-
-        # Set the source above initially unlabelled vertices. An
-        # active vertex can later relabel high enough to return excess.
-        height[s] = n
+        height = [0] * n
+        excess = [0] * n
+        current = [0] * n # Current[v] pointer
+        in_queue = [False] * n
+        queue: deque[int] = deque() # fifo queue for the active nodes
 
         def enqueue(v: int) -> None:
-            """Schedule a nonterminal with excess at most once."""
-            if v != s and v != t and not in_queue_flag[v] and excess[v] > 0:
-                in_queue_flag[v] = True
+            if v != s and v != t and not in_queue[v] and excess[v] > 0:
+                in_queue[v] = True
                 queue.append(v)
 
-        # Initialize the preflow by saturating the source's outgoing
-        # residual arcs. This debits the source's excess.
+        # The initial preflow is n and then all edges leaving s are saturated
+        height[s] = n
         for fwd in adj[s]:
             cap = fwd.remaining
             if cap > 0:
-                rev = adj[fwd.to][fwd.rev]
                 fwd.remaining = 0
-                rev.remaining += cap
+                adj[fwd.to][fwd.rev].remaining += cap
                 excess[fwd.to] += cap
                 excess[s] -= cap
                 enqueue(fwd.to)
 
         while queue:
             u = queue.popleft()
-            in_queue_flag[u] = False
+            in_queue[u] = False
 
-            # Keep discharging u through both pushes and relabels
-            # until its excess reaches zero.
+            # Work on u until its excess is 0 or it gets relabeled
             while excess[u] > 0:
-                pushed = False
-                for re in adj[u]:
-                    v = re.to
-                    # A residual arc is admissible when it descends
-                    # exactly one level.
-                    if re.remaining>0 and height[u]==height[v]+1:
-                        delta = excess[u] if excess[u] < re.remaining else re.remaining
-                        rev = adj[v][re.rev]
-                        re.remaining -= delta
-                        rev.remaining += delta
-                        excess[u] -= delta
-                        excess[v] += delta
-                        pushed = True
+                if current[u] == len(adj[u]):
+                    # No admissible edge left: relabel, reset pointer
+                    min_h = min(height[re.to] for re in adj[u] if re.remaining > 0)
+                    height[u] = 1 + min_h
+                    current[u] = 0
+                    enqueue(u)  # if still active go to the back of the queue
+                    break
 
-                        enqueue(v)
-                        if excess[u]==0:
-                            break
-
-                # Once blocked, raise u just above its lowest
-                # residual neighbor to make a push possible.
-                if not pushed:
-                    min_neighbor_height = 10 ** 18
-                    for re in adj[u]:
-                        if re.remaining > 0 and height[re.to] < min_neighbor_height:
-                            min_neighbor_height = height[re.to]
-                    height[u] = 1 + min_neighbor_height
+                re = adj[u][current[u]]
+                v = re.to
+                if re.remaining > 0 and height[u] == height[v] + 1:
+                    delta = min(excess[u], re.remaining)
+                    re.remaining -= delta
+                    adj[v][re.rev].remaining += delta
+                    excess[u] -= delta
+                    excess[v] += delta
+                    enqueue(v)
+                else:
+                    current[u] += 1 # go to the next if edge not admissible
 
         for u in range(n):
             for re in adj[u]:
                 if re.orig_edge is not None:
                     re.orig_edge.flow = re.orig_edge.capacity - re.remaining
 
-        # All intermediate vertices now obey conservation. Net inflow
-        # at the sink equals net outflow at the source.
         return FlowResult(max_flow=excess[t])

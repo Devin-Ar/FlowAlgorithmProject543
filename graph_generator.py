@@ -327,7 +327,7 @@ def resolve(args):
                         family, game_stream(seed, "size"))
     if args.terminals is not None and family != "mesh":
         raise ValueError("--terminals applies to mesh graphs")
-    # For mesh, the explicit word "random" means random positions rather than a coin flip.
+    # On a mesh, explicit "random" requests random terminal positions.
     terminals = args.terminals
     if terminals is None:
         terminals = (option("terminals", "opposite", lambda r: r.choice(("opposite", "random")))
@@ -338,7 +338,8 @@ def resolve(args):
     if store == "matrix" and layout.count**2 > MAX_MATRIX_CELLS:
         if args.store == "matrix":
             raise ValueError("matrix storage supports up to 2,048 vertices; use --store list")
-        store = "list"  # A random backend only draws from options that fit this graph.
+        # The dense backend cannot store a layout of this size.
+        store = "list"
 
     if args.degree is not None and family != "fixed-degree":
         raise ValueError("--degree applies to fixed-degree graphs")
@@ -459,7 +460,7 @@ def planted_path(settings, layout):
         return result
     if settings.family == "bipartite":
         left, right = layout.shape
-        # The terminal arcs are mandatory, so only a left-to-right arc needs planting.
+        # Terminal arcs are automatic. Plant one cross-partition arc.
         return {(dice.randint(1, left), dice.randint(left + 1, left + right))}
     if layout.count == 2:
         return {(s, t)}
@@ -502,7 +503,7 @@ def pick_topology(settings, layout):
     eligible = 0
     for arc in candidate_arcs(settings, layout):
         eligible += 1
-        # Consume a draw even for a planted arc to preserve the unforced topology.
+        # Draw even for planted arcs so other Bernoulli trials stay fixed.
         selected = dice.random() < settings.density
         if selected or arc in forced:
             edges.append(arc)
@@ -814,7 +815,7 @@ def main():
             if args.preview:
                 print("\n".join(preview(edges, layout, names)), file=sys.stderr)
     except BrokenPipeError:
-        # Short-lived consumers such as head can exit successfully after a few rows.
+        # A short-lived reader such as head may close the pipe early.
         with open(os.devnull, "wb") as sink:
             os.dup2(sink.fileno(), sys.stdout.fileno())
         return 0

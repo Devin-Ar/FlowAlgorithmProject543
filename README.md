@@ -21,9 +21,9 @@ python3 -m unittest discover -v
 printf 'n\n' | python3 main.py
 ```
 
-The tests cover a known-flow mesh, an edgeless digraph, matching generator
-stores, and file-mode results and errors. The last command runs the configured
-benchmark and answers the interactive CSV prompt with `n`.
+The tests cover an edgeless digraph, matching generator stores, file-mode
+results and errors, a large integer bottleneck, and the recorded premade
+benchmark and CSV export. The benchmark runs all three methods per graph.
 
 | Default graph, in output order | Vertices | Directed arcs | Maximum flow |
 | --- | ---: | ---: | ---: |
@@ -33,7 +33,7 @@ benchmark and answers the interactive CSV prompt with `n`.
 
 These results use the checked-in properties and generator order. Timing fields
 vary by run. The smoke test and examples in this README were verified on
-CPython 3.14.8, macOS 26.6.2 (arm64).
+CPython 3.10.22 (arm64) and 3.14.8 (x86_64) on macOS 26.6.2.
 
 ## Machine-readable grading contract
 
@@ -59,7 +59,7 @@ as pass/fail thresholds.
     "stdin": "n\n",
     "expected_exit_code": 0,
     "max_flow_stdout_regex": "(?m)^  Max Flow +: ([0-9]+)$",
-    "expected_max_flows_in_order": [185, 53, 781]
+    "expected_max_flows_in_order": [185, 185, 185, 53, 53, 53, 781, 781, 781]
   },
   "file_cli": {
     "argv": ["python3", "main.py", "graph.tsv"],
@@ -70,7 +70,7 @@ as pass/fail thresholds.
     "sink_label": "t",
     "default_methods": ["dfs", "scaling", "preflow-push"],
     "method_flag": "--method",
-    "method_choices": ["all", "dfs", "scaling", "preflow-push"],
+    "method_choices": ["all", "dfs", "scaling", "preflow-push", "ford-fulkerson"],
     "expected_exit_code": 0,
     "input_error_exit_code": 2
   },
@@ -118,14 +118,15 @@ as pass/fail thresholds.
 | FIFO preflow-push, Ch. 7.4 | `PreflowPushAlgorithm` | `--method preflow-push` |
 
 With a graph path, `main.py` runs all three methods unless a method is
-selected. Running `main.py` without a graph starts the configured DFS
-benchmark.
+selected. Running without a graph compares all three on the configured
+benchmark graphs.
 
 ## Grade a supplied graph
 
 Use a UTF-8 edge list with one directed edge per line and three fields for
 tail, head, and nonnegative integer capacity. File mode uses terminal
-labels `s` and `t`. The Python API accepts any distinct terminal IDs.
+labels `s` and `t` by default. Use `--source` and `--sink` to change them.
+The Python API accepts any distinct terminal IDs.
 
 ```sh
 python3 main.py graph.tsv
@@ -134,7 +135,8 @@ python3 main.py graph.tsv --method scaling
 
 File mode prints one headerless TSV row per selected solver to stdout. Each
 row contains the method name and its integer maximum flow. `--method all`
-explicitly selects all three. File mode runs without an export prompt.
+explicitly selects all three. The alias `--method ford-fulkerson` selects
+`dfs`. File mode runs without an export prompt.
 Invalid arguments, unreadable files, and malformed edge rows exit with
 code 2 and a diagnostic on stderr.
 
@@ -266,13 +268,47 @@ last failed search establishes optimality.
 The preflow solver raises the source height to `V` and saturates its outgoing
 arcs. Intermediate vertices may temporarily hold flow in excess of what they
 send onward. A FIFO queue holds nonterminal vertices with positive excess.
-An active vertex pushes only along a positive residual arc to a vertex
-one height lower. If it cannot push, it relabels to one above its lowest
-residual neighbor. Discharge continues until the vertex has no excess.
+An active vertex scans from its current arc and pushes to a residual
+neighbor one level lower. After exhausting its arcs, it relabels to one
+above the minimum residual-neighbor height, resets its cursor, and
+rejoins the queue with any remaining excess.
 At termination, the solver copies the assigned edge flows out of the
 residual graph and returns the sink's net inflow as the maximum flow.
 
 ## Reproduce the benchmark and CSV
+
+### Follow Devin's PowerShell demo
+
+Open PowerShell in the project folder. If needed, create the local environment
+with `py -3 -m venv .venv`. Run the default benchmark first and enter `n` at the
+CSV prompt. Each algorithm returns 185 for Random, 53 for Mesh, and 781 for
+Bipartite.
+
+```powershell
+.\.venv\Scripts\python.exe main.py
+```
+
+Create `premade` and generate the two seeded graphs. Use an empty folder on
+a repeat run because Forge protects existing files.
+
+```powershell
+mkdir -Force .\premade | Out-Null
+.\.venv\Scripts\python.exe graph_generator.py --type mesh --size 4x4 --min-cap 1 --max-cap 25 --seed 543 --out ".\premade\mesh_example.tsv"
+.\.venv\Scripts\python.exe graph_generator.py --type digraph --size 24 --density 25% --min-cap 1 --max-cap 50 --seed 543 --out ".\premade\digraph_example.tsv"
+.\.venv\Scripts\python.exe main.py --premade-dir .\premade
+```
+
+The digraph returns **84** and the mesh returns **5** under each method.
+Enter `y` to export six rows to a timestamped CSV in Downloads. On macOS
+or Linux, use `python3`, `mkdir -p premade`, and forward slashes.
+
+`--premade-dir` reads top-level `.tsv` and `.txt` files. Use
+`--premade-files file1.tsv file2.txt` to select specific graphs for benchmarking.
+A positional file path prints machine-readable TSV with no prompt. An empty
+premade directory produces an input error.
+
+### Default graph settings
+
 
 `main.py` resolves [`config/benchmark.properties`](config/benchmark.properties)
 relative to the script. The service seeds each registered generator with the
@@ -343,17 +379,17 @@ complete vertex layout without needing TSV round-tripping.
 
 | Module | Routines and purpose |
 | --- | --- |
-| [`main.py`](main.py) | `main` dispatches to file mode or the benchmark. `read_network` parses the edge list. `run_benchmark` loads settings, registers solvers and generators, and runs the benchmark. `print_metrics` formats one benchmark sample for stdout. |
+| [`main.py`](main.py) | `main` dispatches to file mode or the benchmark. `read_network` loads a graph for file mode. `_collect_premade_paths` resolves benchmark files. `run_benchmark` measures all three solvers on every graph. `print_metrics` formats one benchmark sample for stdout. |
 | [`algorithms/flows.py`](algorithms/flows.py) | `FlowAlgorithm.algorithm_name` exposes the display name, and `FlowAlgorithm.solve` defines the input and return contract. `_ResEdge` holds a residual entry and reverse index. `FordFulkersonAlgorithm.solve` performs stack-based augmentations. `ScalingFordFulkersonAlgorithm.solve` restricts augmenting searches to the active capacity threshold. `PreflowPushAlgorithm.solve` discharges excess via a FIFO queue, and its nested `enqueue` schedules eligible vertices once. Each solver writes back edge flows and supplies its own `algorithm_name`. |
 | [`model/flow_network.py`](model/flow_network.py) | `Edge` stores endpoints, capacity, and assigned flow. `FlowNetwork` describes a network and its terminals. `FlowResult` holds the maximum flow. |
 | [`model/benchmark_metrics.py`](model/benchmark_metrics.py) | `BenchmarkMetrics` records graph, solver, result, and timing fields. `algorithm_time_ms` converts the inner timer to milliseconds. |
 | [`config/properties.py`](config/properties.py) | `BenchmarkProperties` defines defaults. `from_properties_file` loads recognized keys and converts them to numeric types. |
-| [`graphs/generators.py`](graphs/generators.py) | `GraphGenerator` defines `graph_type_name` and `generate`. `RandomGraphGenerator.generate` samples a digraph, `MeshGraphGenerator.generate` builds the grid, and its `cell_id` maps grid cells to numeric IDs. `BipartiteGraphGenerator.generate` constructs the layered network and supplies fallback neighbors. Each generator's `graph_type_name` labels its cases. `_rand_capacity` draws an integer within the configured range. |
+| [`graphs/generators.py`](graphs/generators.py) | `GraphGenerator` defines `graph_type_name` and `generate`. `RandomGraphGenerator.generate` samples a digraph, `MeshGraphGenerator.generate` builds the grid, and its `cell_id` maps grid cells to numeric IDs. `BipartiteGraphGenerator.generate` constructs the layered network and supplies fallback neighbors. Each generator's `graph_type_name` labels its cases. `_rand_capacity` draws a configured capacity. `load_edge_list` parses graph files and `clone_network` resets edge flows. `PremadeGraphGenerator` can load paths or a directory and replay fresh network copies. |
 | [`graphs/forge.py`](graphs/forge.py) | `build_network` turns a resolved Forge graph into an independent `FlowNetwork` with all vertices, endpoints, and ordered arcs. |
 | [`service/benchmark_service.py`](service/benchmark_service.py) | `BenchmarkService.__init__` retains settings. `build_networks` seeds and invokes generators. `run_single` measures a solve and returns the metrics. |
 | [`service/csv_exporter.py`](service/csv_exporter.py) | `default_downloads_dir` supplies the default destination. `export` writes and returns the CSV. `CsvMetricsExporter` is a placeholder instantiated by the CLI. |
 | [`test_forge.py`](test_forge.py) | `ForgeIntegrationTests.test_seeded_mesh` checks the known flow, `test_empty_digraph_preserves_isolates` checks zero flow, and `test_random_terminals_and_matched_stores` checks reproducibility across stores. |
-| [`test_main.py`](test_main.py) | `FileCliTests.run_solver` invokes the CLI on temporary input. `test_all_methods_by_default` checks ordered TSV output, `test_requested_method` checks single-solver selection, and `test_invalid_capacity_reports_line` checks diagnostics and exit status. |
+| [`test_main.py`](test_main.py) | `FileCliTests.run_solver` invokes the CLI on temporary input. `test_all_methods_by_default` checks ordered TSV output, `test_requested_method` checks single-solver selection, and `test_invalid_capacity_reports_line` checks diagnostics and exit status. Other file-mode tests cover terminal labels and large capacities. `BenchmarkCliTests` checks the recorded workflow, CSV, and empty-directory error. |
 
 | [`graph_generator.py`](graph_generator.py) component | Routines and purpose |
 | --- | --- |
@@ -375,7 +411,7 @@ complete vertex layout without needing TSV round-tripping.
 
 [Canvas code and testing assignment](https://canvas.uw.edu/courses/1923030/assignments/11748040) · [Project brief](https://canvas.uw.edu/courses/1923030/files/156418868?wrap=1)
 
-## References and AI appendix
+## References and contributions
 
 - Jon Kleinberg and Éva Tardos, *Algorithm Design* (2006), Chapter 7,
   sections 7.1, 7.3, and 7.4.
@@ -385,28 +421,3 @@ complete vertex layout without needing TSV round-tripping.
   Rogozin contributed the scaling implementation. Zach Turk contributed
   Sandwich Forge and the adapter and integrated the team's FIFO
   implementation. [Graph generator](https://github.com/Devin-Ar/FlowAlgorithmProject543/pull/1) · [Scaling](https://github.com/Devin-Ar/FlowAlgorithmProject543/pull/3) · [Preflow-push](https://github.com/Devin-Ar/FlowAlgorithmProject543/pull/5)
-
-OpenAI Codex (GPT-6.2 Sol) assisted with this documentation update. The prompt
-was:
-
-> your task is a new pull request to Devin's git repo. The task is to add extensive pep8 comments throughout the code, to exceed instructor's project requirements.
->
-> The next task is to add an exceptionally thorough readme file. The file is required to be human friendly for our course grader, and also machine friendly for automated grading.
-
-The follow-up prompt was:
-
-> readme looks good. there's new code and merge conflicts. roll-back the PR, redo the readme and comments for the latest changes on master and re-submit pr
-
-The sign-fix prompt was:
-
-> go ahead and fix the preflow-push sign bug in PR #6, rerun all eight Canvas fixtures, and update the README once all three solvers return the expected values.
-
-The file CLI prompt was:
-
-> Go ahead and update PR #6 so python3 main.py graph.tsv runs all three solvers by default, with an optional --method flag. Update the README and rerun all eight Canvas fixtures through the new CLI.
-
-Verification included reviewing each module, executing the README examples,
-comparing the original documentation edits against their base revision, and
-rerunning the unit tests and eight published fixtures through the file CLI.
-The generator contribution's attribution is
-recorded in [the generator guide](Graph_Generator_Guide.md#attribution).

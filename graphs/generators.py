@@ -1,4 +1,4 @@
-"""Generate the three in-memory graph families used by the benchmark or load premade ones."""
+"""Generate benchmark networks and load supplied edge lists."""
 
 from pathlib import Path
 import random
@@ -28,9 +28,16 @@ def _rand_capacity(props: BenchmarkProperties, rng: random.Random) -> int:
     return rng.randint(low, high)
 
 
-def load_edge_list(path: Path) -> FlowNetwork:
-    """Parse an edge list with 's' and 't' terminals into a FlowNetwork."""
-    ids: dict[str, int] = {"s": 0, "t": 1}
+def load_edge_list(path: Path, source: str = "s", sink: str = "t") -> FlowNetwork:
+    """Read UTF-8 edge triples with nonnegative integer capacities.
+
+    Ignore blank lines and # comments. Keep arc order and parallel arcs.
+    Zero-capacity rows and self-loops can declare vertices. Malformed
+    rows raise ValueError with the file and line number.
+    """
+    if source == sink:
+        raise ValueError("source and sink must differ")
+    ids: dict[str, int] = {source: 0, sink: 1}
     edges: list[Edge] = []
 
     with path.open(encoding="utf-8-sig") as stream:
@@ -48,6 +55,7 @@ def load_edge_list(path: Path) -> FlowNetwork:
                     f"{path}:{line_number}: expected tail head nonnegative_capacity"
                 ) from error
 
+            # Register vertices before filtering zero-flow arcs.
             tail_id = ids.setdefault(tail, len(ids))
             head_id = ids.setdefault(head, len(ids))
             if capacity > 0 and tail_id != head_id:
@@ -55,8 +63,8 @@ def load_edge_list(path: Path) -> FlowNetwork:
 
     return FlowNetwork(
         node_count=len(ids),
-        source=ids["s"],
-        sink=ids["t"],
+        source=ids[source],
+        sink=ids[sink],
         edges=edges,
         graph_type=f"Premade ({path.stem})",
     )
@@ -77,9 +85,10 @@ def clone_network(network: FlowNetwork) -> FlowNetwork:
 
 
 class PremadeGraphGenerator:
-    """Yield premade FlowNetwork instances without mutating flow state."""
+    """Replay supplied graphs in order with independent edge flows."""
 
     def __init__(self, networks: list[FlowNetwork], label: str = "Premade") -> None:
+        """Store a nonempty list of input networks and a benchmark label."""
         if not networks:
             raise ValueError("PremadeGraphGenerator requires at least one FlowNetwork")
         self._networks = networks
@@ -107,7 +116,7 @@ class PremadeGraphGenerator:
         return cls.from_paths(files, label=f"Premade ({directory.name})")
 
     def generate(self, props: BenchmarkProperties, rng: random.Random) -> FlowNetwork:
-        """Return the next premade network with fresh zeroed edges."""
+        """Return a zero-flow copy of the next network, wrapping at the end."""
         network = self._networks[self._index % len(self._networks)]
         self._index += 1
         return clone_network(network)
@@ -133,7 +142,7 @@ class RandomGraphGenerator:
 
         for u in range(n):
             for v in range(n):
-                # Exclude loops and arcs against the terminal boundary.
+                # Skip self-loops, arcs into s, and arcs out of t.
                 if u == v or v == source or u == sink:
                     continue
                 if rng.random() < props.edge_probability:
@@ -175,7 +184,7 @@ class MeshGraphGenerator:
             """Return a row-major ID, reserving zero for the source."""
             return 1 + r * cols + c
 
-        # Attach terminal arcs before drawing the grid capacities.
+        # Draw terminal capacities first to preserve the seeded grid inputs.
         for r in range(rows):
             edges.append(Edge(source=source, target=cell_id(r, 0), capacity=_rand_capacity(props, rng)))
             edges.append(Edge(source=cell_id(r, cols - 1), target=sink, capacity=_rand_capacity(props, rng)))
@@ -221,7 +230,6 @@ class BipartiteGraphGenerator:
         total_nodes = sink + 1
         edges: list[Edge] = []
 
-        # Keep terminal IDs separate from both contiguous partitions.
         left_nodes = [left_start + i for i in range(left_count)]
         right_nodes = [right_start + j for j in range(right_count)]
 

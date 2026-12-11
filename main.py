@@ -16,13 +16,12 @@ from graphs.generators import (
     BipartiteGraphGenerator,
     GraphGenerator,
     MeshGraphGenerator,
-    PremadeGraphGenerator,
     RandomGraphGenerator,
     clone_network,
     load_edge_list,
 )
 from model.benchmark_metrics import BenchmarkMetrics
-from model.flow_network import Edge, FlowNetwork
+from model.flow_network import FlowNetwork
 from service.benchmark_service import BenchmarkService
 from service.csv_exporter import CsvMetricsExporter, export
 
@@ -34,54 +33,30 @@ SOLVERS = {
 }
 
 
-def read_network(path: Path) -> FlowNetwork:
-    """Read a course edge list with terminal labels s and t.
-
-    Accept whitespace-separated fields, blank lines, and # comments.
-    Preserve labels declared by zero-capacity rows and self-loops.
-    Neither kind of arc can contribute to the net flow.
-    """
-    ids = {"s": 0, "t": 1}
-    edges = []
-
-    with path.open(encoding="utf-8-sig") as stream:
-        for line_number, line in enumerate(stream, 1):
-            fields = line.partition("#")[0].split()
-            if not fields:
-                continue
-            try:
-                tail, head, raw_capacity = fields
-                capacity = int(raw_capacity)
-                if capacity < 0:
-                    raise ValueError
-            except ValueError as error:
-                message = "expected tail head nonnegative_capacity"
-                raise ValueError(f"{path}:{line_number}: {message}") from error
-
-            # Keep numeric IDs dense and retain even isolated vertices.
-            tail_id = ids.setdefault(tail, len(ids))
-            head_id = ids.setdefault(head, len(ids))
-            if capacity > 0 and tail_id != head_id:
-                edges.append(Edge(tail_id, head_id, capacity))
-
-    return FlowNetwork(len(ids), ids["s"], ids["t"], edges, path.stem)
+def read_network(path: Path, source: str = "s", sink: str = "t") -> FlowNetwork:
+    """Read one edge list for file mode and label it with its filename stem."""
+    network = load_edge_list(path, source, sink)
+    network.graph_type = path.stem
+    return network
 
 
 def _collect_premade_paths(
     premade_dir: Path | None, premade_files: Sequence[Path] | None
 ) -> list[Path]:
-    """Resolve and validate premade graph paths from a directory or file list."""
+    """Collect top-level .tsv and .txt files followed by explicit paths."""
     paths: list[Path] = []
     if premade_dir is not None:
         if not premade_dir.is_dir():
             raise ValueError(f"premade directory does not exist: {premade_dir}")
         for pattern in ("*.tsv", "*.txt"):
-            paths.extend(sorted(premade_dir.glob(pattern)))
+            paths.extend(sorted(path for path in premade_dir.glob(pattern) if path.is_file()))
     if premade_files:
         for file_path in premade_files:
             if not file_path.is_file():
                 raise ValueError(f"premade file does not exist: {file_path}")
             paths.append(file_path)
+    if premade_dir is not None and not paths:
+        raise ValueError(f"no .tsv or .txt graph files found in {premade_dir}")
     return paths
 
 
@@ -102,14 +77,14 @@ def run_benchmark(
 
     Read the configuration next to this script. A response of `y` or
     `yes` writes a CSV to the default Downloads directory. Any other
-    supplied response skips export.
+    supplied response or closed stdin skips export.
     """
     config_path = Path(__file__).parent / "config" / "benchmark.properties"
     props = BenchmarkProperties.from_properties_file(config_path)
     service = BenchmarkService(props)
     CsvMetricsExporter()
 
-    # Keep the configured benchmark on its historical DFS baseline.
+    # Compare every solver on the same ordered graph inputs.
     algorithms: list[FlowAlgorithm] = [
         FordFulkersonAlgorithm(),
         ScalingFordFulkersonAlgorithm(),
@@ -119,8 +94,7 @@ def run_benchmark(
 
     premade_paths = _collect_premade_paths(premade_dir, premade_files)
     if premade_paths:
-        premade_generator = PremadeGraphGenerator.from_paths(premade_paths)
-        print("Registered graph generators:", [premade_generator.graph_type_name])
+        print("Registered graph generators:", ["Premade"])
         networks = [load_edge_list(p) for p in premade_paths]
         print(f"Loaded {len(networks)} premade test networks.")
     else:
@@ -137,13 +111,17 @@ def run_benchmark(
     for network in networks:
         for algorithm in algorithms:
             print()
+            # Clone outside the timer so each solver receives the same zero-flow input.
             run_net = clone_network(network)
             metrics = service.run_single(algorithm, run_net)
             recorded_metrics.append(metrics)
             print_metrics(metrics)
 
     # Keep optional file I/O outside the measured runs.
-    export_choice = input("\nExport metrics to CSV? (y/n): ").strip().lower()
+    try:
+        export_choice = input("\nExport metrics to CSV? (y/n): ").strip().lower()
+    except EOFError:
+        export_choice = ""
     if export_choice in {"y", "yes"}:
         saved_path = export(recorded_metrics)
         print(f"CSV saved to: {saved_path}")
@@ -155,12 +133,14 @@ def main(argv: Sequence[str] = ()) -> None:
     """Print file-mode TSV results or dispatch to the benchmark."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "graph", type=Path, nargs="?", help="input edge list (s to t)",
+        "graph", type=Path, nargs="?", help="input edge list for file mode",
     )
     parser.add_argument(
-        "--method", choices=("all", *SOLVERS),
+        "--method", choices=("all", *SOLVERS, "ford-fulkerson"),
         help="solver for a supplied graph (default: all)",
     )
+    parser.add_argument("--source", help="file-mode source label (default: s)")
+    parser.add_argument("--sink", help="file-mode sink label (default: t)")
     parser.add_argument(
         "--premade-dir", type=Path,
         help="directory of premade edge-list graphs (.tsv/.txt) for benchmark mode",
@@ -174,6 +154,8 @@ def main(argv: Sequence[str] = ()) -> None:
     if args.graph is None:
         if args.method is not None:
             parser.error("--method requires an input graph")
+        if args.source is not None or args.sink is not None:
+            parser.error("--source and --sink require an input graph")
         try:
             run_benchmark(
                 premade_dir=args.premade_dir,
@@ -187,11 +169,12 @@ def main(argv: Sequence[str] = ()) -> None:
         parser.error("--premade-dir and --premade-files apply to benchmark mode without a positional graph")
 
     try:
-        network = read_network(args.graph)
+        network = read_network(args.graph, args.source or "s", args.sink or "t")
     except (OSError, ValueError) as error:
         parser.error(str(error))
 
-    methods = tuple(SOLVERS) if args.method in (None, "all") else (args.method,)
+    selected = "dfs" if args.method == "ford-fulkerson" else args.method
+    methods = tuple(SOLVERS) if selected in (None, "all") else (selected,)
     for method in methods:
         # Each solver starts from zero flow and builds its own residual graph.
         result = SOLVERS[method]().solve(network)

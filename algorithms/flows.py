@@ -57,10 +57,12 @@ class FordFulkersonAlgorithm:
 
         adj: list[list[_ResEdge]] = [[] for _ in range(n)]
 
-        # Give each edge its own reverse arc. Keep separate pairs for
-        # parallel edges and for edges in opposite directions.
+        # Keep an independent residual pair for every non-loop input arc.
+        # Parallel and antiparallel arcs retain their own flow assignments.
         for edge in network.edges:
             edge.flow = 0
+            if edge.source == edge.target:
+                continue
             fwd_idx = len(adj[edge.target])
             rev_idx = len(adj[edge.source])
 
@@ -173,13 +175,13 @@ class ScalingFordFulkersonAlgorithm:
 
         adj: list[list[_ResEdge]] = [[] for _ in range(n)]
 
-        # Track the outgoing capacity ceiling while pairing arcs.
         max_capacity = 0
 
-        # Start each solve from zero flow. The paired reverse arcs
-        # will let later augmentations cancel earlier assignments.
+        # Pair residual arcs and track the initial source capacity ceiling.
         for edge in network.edges:
             edge.flow = 0
+            if edge.source == edge.target:
+                continue
             fwd_idx = len(adj[edge.target])
             rev_idx = len(adj[edge.source])
 
@@ -202,8 +204,8 @@ class ScalingFordFulkersonAlgorithm:
             if edge.source == source and edge.capacity > max_capacity:
                 max_capacity = edge.capacity
 
-        # A path starts on a source arc, so its initial bottleneck
-        # cannot exceed the maximum capacity out of the source.
+        # A source arc bounds every path, so start at the largest power of
+        # two at or below the source ceiling, or one if the ceiling is zero.
         scaling_param = 1
         while scaling_param * 2 <= max_capacity:
             scaling_param *= 2
@@ -289,13 +291,14 @@ class PreflowPushAlgorithm:
     def solve(self, network: FlowNetwork) -> FlowResult:
         """Return max flow and populate the original arc flows.
 
-        Saturate the source arcs, then discharge active vertices until
-        all nonterminal excess is gone. The sink's remaining excess is
-        the net flow delivered to it.
+        Saturate source arcs and process active nonterminals in FIFO order.
+        Each visit pushes until excess reaches zero or a relabel is needed.
+        A relabeled vertex goes to the back of the queue. The sink's final
+        excess is the net maximum flow.
         """
         n = network.node_count
-        s = network.source # source
-        t = network.sink # sink
+        s = network.source
+        t = network.sink
         E = network.edges
 
         if n == 0 or s == t:
@@ -303,8 +306,9 @@ class PreflowPushAlgorithm:
                 e.flow = 0
             return FlowResult(max_flow=0)
 
-        # Builds a residual graph
-        adj = [[] for _ in range(n)]
+        # Pair every non-loop input arc with its own reverse arc so the
+        # solver can undo pushes without modifying other input arcs.
+        adj: list[list[_ResEdge]] = [[] for _ in range(n)]
         for e in E:
             e.flow = 0
             if e.source == e.target:
@@ -316,16 +320,19 @@ class PreflowPushAlgorithm:
 
         height = [0] * n
         excess = [0] * n
-        current = [0] * n # Current[v] pointer
+        # Keep a current arc for each vertex across FIFO visits. A relabel
+        # resets the cursor because previously skipped arcs may now be usable.
+        current = [0] * n
         in_queue = [False] * n
-        queue: deque[int] = deque() # fifo queue for the active nodes
+        queue: deque[int] = deque()
 
         def enqueue(v: int) -> None:
+            """Schedule a nonterminal with positive excess at most once."""
             if v != s and v != t and not in_queue[v] and excess[v] > 0:
                 in_queue[v] = True
                 queue.append(v)
 
-        # The initial preflow is n and then all edges leaving s are saturated
+        # Set the source height to the vertex count and saturate its outgoing arcs.
         height[s] = n
         for fwd in adj[s]:
             cap = fwd.remaining
@@ -340,14 +347,14 @@ class PreflowPushAlgorithm:
             u = queue.popleft()
             in_queue[u] = False
 
-            # Work on u until its excess is 0 or it gets relabeled
             while excess[u] > 0:
                 if current[u] == len(adj[u]):
-                    # No admissible edge left: relabel, reset pointer
+                    # An active vertex has a residual route back to the source,
+                    # so at least one positive residual neighbor is available.
                     min_h = min(height[re.to] for re in adj[u] if re.remaining > 0)
                     height[u] = 1 + min_h
                     current[u] = 0
-                    enqueue(u)  # if still active go to the back of the queue
+                    enqueue(u)
                     break
 
                 re = adj[u][current[u]]
@@ -360,8 +367,9 @@ class PreflowPushAlgorithm:
                     excess[v] += delta
                     enqueue(v)
                 else:
-                    current[u] += 1 # go to the next if edge not admissible
+                    current[u] += 1
 
+        # Each forward residual arc retains the unused part of its own capacity.
         for u in range(n):
             for re in adj[u]:
                 if re.orig_edge is not None:

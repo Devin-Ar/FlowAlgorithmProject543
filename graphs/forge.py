@@ -12,8 +12,6 @@ def build_network(settings: Settings, layout: Layout) -> FlowNetwork:
     their flows without mutating the layout or a previous network.
     """
     edges, _, _, _ = sketch_graph(settings, layout)
-    # The declared vertex count and terminals come from the layout even
-    # when an isolate or a terminal has no emitted edge.
     return FlowNetwork(
         node_count=layout.count,
         source=layout.source,

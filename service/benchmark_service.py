@@ -28,7 +28,7 @@ class BenchmarkService:
         return networks
 
     def run_single(self, algorithm: FlowAlgorithm, network: FlowNetwork) -> BenchmarkMetrics:
-        """Return the result and timing metrics from a single solve.
+        """Return benchmark metrics including the flow from a single solve.
 
         The solver timer includes any residual setup inside `solve`.
         Graph generation, console printing, and CSV writing are outside
@@ -36,8 +36,7 @@ class BenchmarkService:
         """
         run_start = time.perf_counter()
 
-        # Use nanoseconds for the inner interval and wall-clock
-        # milliseconds for the enclosing interval.
+        # The inner timer spans solve(); the outer timer also includes timing overhead.
         algo_start_ns = time.perf_counter_ns()
         result = algorithm.solve(network)
         algo_time_ns = time.perf_counter_ns() - algo_start_ns

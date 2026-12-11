@@ -33,7 +33,7 @@ benchmark and CSV export. The benchmark runs all three methods per graph.
 
 These results use the checked-in properties and generator order. Timing fields
 vary by run. The smoke test and examples in this README were verified on
-CPython 3.14.8, macOS 26.6.2 (arm64).
+CPython 3.10.22 (arm64) and 3.14.8 (x86_64) on macOS 26.6.2.
 
 ## Machine-readable grading contract
 
@@ -70,7 +70,7 @@ as pass/fail thresholds.
     "sink_label": "t",
     "default_methods": ["dfs", "scaling", "preflow-push"],
     "method_flag": "--method",
-    "method_choices": ["all", "dfs", "scaling", "preflow-push"],
+    "method_choices": ["all", "dfs", "scaling", "preflow-push", "ford-fulkerson"],
     "expected_exit_code": 0,
     "input_error_exit_code": 2
   },
@@ -135,7 +135,8 @@ python3 main.py graph.tsv --method scaling
 
 File mode prints one headerless TSV row per selected solver to stdout. Each
 row contains the method name and its integer maximum flow. `--method all`
-explicitly selects all three. File mode runs without an export prompt.
+explicitly selects all three. The alias `--method ford-fulkerson` selects
+`dfs`. File mode runs without an export prompt.
 Invalid arguments, unreadable files, and malformed edge rows exit with
 code 2 and a diagnostic on stderr.
 

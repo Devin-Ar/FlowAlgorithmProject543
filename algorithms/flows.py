@@ -181,7 +181,7 @@ class PreflowPushAlgorithm:
             u = queue.popleft()
             in_queue[u] = False
 
-            # Work on u until its excess is 0  or it gets relabeled
+            # Work on u until its excess is 0 or it gets relabeled
             while excess[u] > 0:
                 if current[u] == len(adj[u]):
                     # No admissible edge left: relabel, reset pointer
@@ -201,7 +201,7 @@ class PreflowPushAlgorithm:
                     excess[v] += delta
                     enqueue(v)
                 else:
-                    current[u] += 1        # edge not admissible, advance
+                    current[u] += 1 # go to the next if edge not admissible
 
         for u in range(n):
             for re in adj[u]:

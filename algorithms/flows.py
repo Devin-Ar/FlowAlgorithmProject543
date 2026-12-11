@@ -284,7 +284,6 @@ class PreflowPushAlgorithm:
         all nonterminal excess is gone. The sink's remaining excess is
         the net flow delivered to it.
         """
-            def solve(self, network: FlowNetwork) -> FlowResult:
         n = network.node_count
         s = network.source # source
         t = network.sink # sink

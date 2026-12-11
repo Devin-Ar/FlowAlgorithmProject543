@@ -132,6 +132,7 @@ class PreflowPushAlgorithm:
     def algorithm_name(self) -> str:
         return "Preflow-Push (FIFO implementation)"
 
+
     def solve(self, network: FlowNetwork) -> FlowResult:
         n = network.node_count
         s = network.source # source
@@ -143,11 +144,11 @@ class PreflowPushAlgorithm:
                 e.flow = 0
             return FlowResult(max_flow=0)
 
-        # Residual graph with paired reverse edges
+        # Builds a residual graph
         adj = [[] for _ in range(n)]
         for e in E:
             e.flow = 0
-            if e.source == e.target:      # self-loops never carry useful flow
+            if e.source == e.target:      # the flow does not depend on s and t
                 continue
             fwd_idx = len(adj[e.target])
             rev_idx = len(adj[e.source])

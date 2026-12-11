@@ -111,7 +111,7 @@ def run_benchmark(
     for network in networks:
         for algorithm in algorithms:
             print()
-            # Clone outside the timer so each solver receives the same zero-flow input.
+            # Clone before timing so each solve starts from zero flow.
             run_net = clone_network(network)
             metrics = service.run_single(algorithm, run_net)
             recorded_metrics.append(metrics)

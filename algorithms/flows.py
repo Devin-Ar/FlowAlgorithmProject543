@@ -332,7 +332,7 @@ class PreflowPushAlgorithm:
                 in_queue[v] = True
                 queue.append(v)
 
-        # Set the source height to the vertex count and saturate its outgoing arcs.
+        # Raise the source to height n and saturate its outgoing arcs.
         height[s] = n
         for fwd in adj[s]:
             cap = fwd.remaining
@@ -369,7 +369,7 @@ class PreflowPushAlgorithm:
                 else:
                     current[u] += 1
 
-        # Each forward residual arc retains the unused part of its own capacity.
+        # Each forward residual arc retains the unused capacity.
         for u in range(n):
             for re in adj[u]:
                 if re.orig_edge is not None:

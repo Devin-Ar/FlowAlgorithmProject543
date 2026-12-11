@@ -36,7 +36,7 @@ class BenchmarkService:
         """
         run_start = time.perf_counter()
 
-        # The inner timer spans solve(); the outer timer also includes timing overhead.
+        # The outer timer also includes the inner timer's overhead.
         algo_start_ns = time.perf_counter_ns()
         result = algorithm.solve(network)
         algo_time_ns = time.perf_counter_ns() - algo_start_ns

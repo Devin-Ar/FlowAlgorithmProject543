@@ -55,7 +55,7 @@ def load_edge_list(path: Path, source: str = "s", sink: str = "t") -> FlowNetwor
                     f"{path}:{line_number}: expected tail head nonnegative_capacity"
                 ) from error
 
-            # Register every vertex before filtering arcs with no flow contribution.
+            # Register vertices before filtering zero-flow arcs.
             tail_id = ids.setdefault(tail, len(ids))
             head_id = ids.setdefault(head, len(ids))
             if capacity > 0 and tail_id != head_id:
@@ -142,7 +142,7 @@ class RandomGraphGenerator:
 
         for u in range(n):
             for v in range(n):
-                # Exclude self-loops, arcs into the source, and arcs out of the sink.
+                # Skip self-loops, arcs into s, and arcs out of t.
                 if u == v or v == source or u == sink:
                     continue
                 if rng.random() < props.edge_probability:
